@@ -746,13 +746,19 @@ origin_floor_mm _ = 5.0
 --                1=tip below the real ~120mm table floor (work-surface strike)
 --                2=tip below the 5mm origin plane (can never be a real pose)
 --                3=tip inside the base column r_xy<50mm (self/base collision)
---                4=tip beyond max reach dist>266.4mm (IK would have no solution)
+--                4=shoulder->wrist 2-link reach > L2+L3 (266.4mm); the EXACT
+--                  test ik_solve runs (no IK solution). M1: measured like IK
+--                  (tip radius minus L1+L4), NOT tip-from-base -- the old form
+--                  compared a tip distance to the 2-link bound and over-rejected.
 --                5=a DISTAL LINK joint (elbow/wrist) below the table floor
 --                6=a distal link joint folded into the base column
--- Reasons 1-4 gate on the TIP; 5-6 extend the same floor + base-column guards
--- to the elbow and wrist joints, completing the config-space model. 5/6 are
--- DEFENSIVE-ONLY: a full-envelope reachability sweep (2026-06-15) proved NO
--- safe-range pose reaches them -- the tip gate (1/3/4) already implies distal-
+-- Reasons 1-3 gate on the TIP; 4 is IK's 2-link reach test; 5-6 extend the same
+-- floor + base-column guards to the elbow and wrist joints, completing the
+-- config-space model. 4/5/6 are DEFENSIVE-ONLY: a clamped in-range pulse triple
+-- always yields an FK pose within 2-link reach (dist == side_beta <= L2+L3 by
+-- the triangle inequality), so reason 4 provably never fires for an actuated
+-- pose -- same status as 5/6 (the 2026-06-15 full-envelope sweep proved NO
+-- safe-range pose reaches those). The tip gate (1/3) already implies distal-
 -- link safety across the entire actuator range. Each link is a straight segment
 -- whose min-z is at a joint endpoint and the nozzle is horizontal (tl_z==wr_z),
 -- so the elbow+wrist endpoint tests are exact (no sampling needed). They use the
@@ -765,23 +771,34 @@ origin_floor_mm _ = 5.0
 -- LOCAL-const zero-arg accessors (same SSOT strategy as g_l* / table_floor_mm;
 -- NOT top-level float consts). base_radius_mm mirrors maxarm.json
 -- workspace_mm.xy_min_radius=50 (and safe_limits is silent on it).
--- max_reach_mm mirrors the 266.4 guard inside ik_solve:330 -- if that
--- changes, change this too (they are the SAME workspace bound).
+-- max_reach_mm mirrors the 266.4 guard inside ik_solve:330 -- if that changes,
+-- change this too. It IS L2+L3 (128.4+138.0): the two-link shoulder->wrist reach.
 base_radius_mm _ = 50.0
 max_reach_mm _ = 266.4
 
--- Reach distance is measured from the shoulder pivot height (L0 base column),
--- matching ik_solve's z' = z - L0 before the planar reach math.
+-- Reach distance is measured EXACTLY as ik_solve does before its dist>266.4 test:
+-- z reduced by L0 (shoulder-pivot height) AND the planar radius reduced by L1+L4,
+-- leaving the shoulder->wrist 2-link distance (M1). Same quantity, same bound.
 envelope_check p1 p2 p3 =
   let (sh_x, sh_y, sh_z, el_x, el_y, el_z, wr_x, wr_y, wr_z, tl_x, tl_y, tl_z) = fk_full p1 p2 p3
   let l0_l = g_l0 0
+  let l1_l = g_l1 0
+  let l4_l = g_l4 0
   let floor_l = table_floor_mm 0
   let origin_l = origin_floor_mm 0
   let base_r_l = base_radius_mm 0
   let max_r_l = max_reach_mm 0
   let r_xy = sqrt ((pow tl_x 2.0) + (pow tl_y 2.0))
   let dz = tl_z - l0_l
-  let dist = sqrt ((pow tl_x 2.0) + (pow tl_y 2.0) + (pow dz 2.0))
+  -- M1: measure the SAME quantity ik_solve does before its dist>266.4 test --
+  -- the shoulder->wrist 2-link reach -- by removing the L1 shoulder offset and
+  -- the L4 wrist-to-tip segment from the tip radius (ik_solve:323 `r = r_xy -
+  -- l1 - l4`). The old form measured tip-from-base (radius still carrying L1+L4),
+  -- ~25mm larger, yet compared it to the 2-link bound L2+L3 -- an apples-to-
+  -- oranges gate that over-rejects. base-column reason 3 (r_xy < 50) is checked
+  -- first, so here r_xy >= 50 and reach_r >= 50-L1-L4 > 0 (no negative radius).
+  let reach_r = r_xy - l1_l - l4_l
+  let dist = sqrt ((pow reach_r 2.0) + (pow dz 2.0))
   -- distal-joint radii for the defensive reasons 5/6 (endpoints are exact).
   let el_r = sqrt ((pow el_x 2.0) + (pow el_y 2.0))
   let wr_r = sqrt ((pow wr_x 2.0) + (pow wr_y 2.0))
