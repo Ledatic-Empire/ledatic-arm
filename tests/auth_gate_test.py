@@ -9,10 +9,14 @@ spec = importlib.util.spec_from_file_location(
 serve = importlib.util.module_from_spec(spec); spec.loader.exec_module(serve)
 
 
-def req(path, token=None):
-    hdr = f"GET {path} HTTP/1.1\r\nHost: x\r\n"
+def req(path, token=None, sec_fetch_site=None, origin=None, host="x"):
+    hdr = f"GET {path} HTTP/1.1\r\nHost: {host}\r\n"
     if token is not None:
         hdr += f"X-Arm-Token: {token}\r\n"
+    if sec_fetch_site is not None:
+        hdr += f"Sec-Fetch-Site: {sec_fetch_site}\r\n"
+    if origin is not None:
+        hdr += f"Origin: {origin}\r\n"
     return (hdr + "\r\n").encode()
 
 
@@ -46,6 +50,31 @@ def run():
     chk("/clear remote no-token -> DENY (fail closed)", not serve.authorized(req("/clear")))
     chk("/program remote no-token -> DENY", not serve.authorized(req("/program?name=x")))
     chk("/state remote no-token -> allow (read-only)", serve.authorized(req("/state")))
+
+    # H1 CSRF guard: a browser cross-origin drive-by must be refused on mutating
+    # routes even in the trusting loopback-no-token config.
+    serve.TOKEN, serve.IS_REMOTE = None, False
+    chk("/pose cross-site Sec-Fetch -> DENY (drive-by)",
+        not serve.authorized(req("/pose?p1=880", sec_fetch_site="cross-site")))
+    chk("/pose same-origin Sec-Fetch -> allow (viewer)",
+        serve.authorized(req("/pose?p1=880", sec_fetch_site="same-origin")))
+    chk("/pose Sec-Fetch none (user-typed URL) -> allow",
+        serve.authorized(req("/pose?p1=880", sec_fetch_site="none")))
+    chk("/pose no-SecFetch Origin!=Host -> DENY (old-browser fallback)",
+        not serve.authorized(req("/pose?p1=880", origin="http://evil.example", host="127.0.0.1:7071")))
+    chk("/pose no-SecFetch Origin==Host -> allow",
+        serve.authorized(req("/pose?p1=880", origin="http://127.0.0.1:7071", host="127.0.0.1:7071")))
+    chk("/pose plain curl (no browser headers) -> allow (loopback)",
+        serve.authorized(req("/pose?p1=880")))
+    chk("/estop cross-site -> allow (safety activate never gated)",
+        serve.authorized(req("/estop", sec_fetch_site="cross-site")))
+    # Even a correct token can't rescue a cross-site browser request (custom
+    # header can't be attached cross-origin without a preflight we deny anyway).
+    serve.TOKEN, serve.IS_REMOTE = "secret123", True
+    chk("/clear cross-site WITH token -> DENY (CSRF outranks token)",
+        not serve.authorized(req("/clear", "secret123", sec_fetch_site="cross-site")))
+    chk("/clear same-origin WITH token -> allow",
+        serve.authorized(req("/clear", "secret123", sec_fetch_site="same-origin")))
 
     print("ALL PASS" if fail == 0 else "FAILURES")
     return fail

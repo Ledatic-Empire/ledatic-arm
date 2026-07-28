@@ -29,8 +29,12 @@ if [[ ! -d "$RAIL_ROOT/stdlib" ]]; then
 fi
 
 echo "armsim: compiling $HERE/src/armsim.rail with $RAIL_BIN"
-( cd "$RAIL_ROOT" && "$RAIL_BIN" "$HERE/src/armsim.rail" )
-cp /tmp/rail_out /tmp/armsim_handler
+# --out-prefix: compile to a DEDICATED path, not the shared /tmp/rail_out. Any
+# other rail cron on this host (e.g. com.ledatic.cortex) writes /tmp/rail_out on
+# its own schedule, so cp'ing from there can pick up someone else's binary
+# mid-build (CLAUDE.md §2 rail_out race). /tmp/armsim_build is ours alone.
+( cd "$RAIL_ROOT" && "$RAIL_BIN" --out-prefix /tmp/armsim_build "$HERE/src/armsim.rail" )
+cp /tmp/armsim_build /tmp/armsim_handler
 chmod +x /tmp/armsim_handler
 
 cp "$HERE/web/index.html" /tmp/armsim_index.html

@@ -17,6 +17,19 @@ PORT="${ARMSIM_PORT:-7071}"
 HOST="${ARMSIM_HOST:-localhost}"
 BASE="http://${HOST}:${PORT}"
 
+# M2: actuating routes (/pose, /suction) require X-Arm-Token whenever the server
+# has one configured -- loopback does NOT bypass it. Without this, a token-gated
+# (remote-bound) arm would launch the runner but every /pose would 401 and abort
+# at step 1. Read the token the same way serve.py does: ARMSIM_TOKEN, else
+# ~/.fleet/arm_token. Empty -> no header (loopback-no-token arms are unaffected).
+# The ${AUTH[@]+...} expansion is bash-3.2 (macOS) nounset-safe for an empty array.
+TOKEN="${ARMSIM_TOKEN:-}"
+if [[ -z "$TOKEN" && -f "$HOME/.fleet/arm_token" ]]; then
+  TOKEN="$(tr -d '[:space:]' < "$HOME/.fleet/arm_token")"
+fi
+AUTH=()
+[[ -n "$TOKEN" ]] && AUTH=(-H "X-Arm-Token: ${TOKEN}")
+
 if [[ ! -f "$PROGRAM" ]]; then
   echo "program_runner: file not found: $PROGRAM" >&2
   exit 1
@@ -28,7 +41,7 @@ fi
 # unless the server explicitly returns "ok":true. ANY other outcome (server
 # down, non-200, malformed body, ok:false) aborts the run with exit 4.
 PROG_NAME="$(basename "$PROGRAM" .txt)"
-VALID="$(curl -sS --max-time 5 -w $'\n%{http_code}' "${BASE}/validate_program?name=${PROG_NAME}" 2>/dev/null || true)"
+VALID="$(curl -sS --max-time 5 ${AUTH[@]+"${AUTH[@]}"} -w $'\n%{http_code}' "${BASE}/validate_program?name=${PROG_NAME}" 2>/dev/null || true)"
 VALID_CODE="${VALID##*$'\n'}"
 VALID_BODY="${VALID%$'\n'*}"
 if [[ "$VALID_CODE" != "200" ]]; then
@@ -60,7 +73,7 @@ while IFS= read -r raw || [[ -n "$raw" ]]; do
   # so checking only connection success would silently skip the rejected step
   # and KEEP actuating the rest. The pre-flight above should have caught it, but
   # this is the in-loop backstop: any non-2xx pose aborts the whole program.
-  pose_code="$(curl -sS --max-time 3 -o /dev/null -w '%{http_code}' \
+  pose_code="$(curl -sS --max-time 3 ${AUTH[@]+"${AUTH[@]}"} -o /dev/null -w '%{http_code}' \
     "${BASE}/pose?p1=${p1}&p2=${p2}&p3=${p3}&p4_us=${p4_us}&time_ms=${time_ms}" 2>/dev/null || true)"
   if [[ -z "$pose_code" ]]; then
     echo "program_runner: pose request failed at step $step_idx (server down?)" >&2
@@ -73,9 +86,9 @@ while IFS= read -r raw || [[ -n "$raw" ]]; do
 
   # send suction if specified
   if [[ "$suction" != "-" && "$suction" != "off" ]]; then
-    curl -sS --max-time 3 "${BASE}/suction?cmd=${suction}" > /dev/null || true
+    curl -sS --max-time 3 ${AUTH[@]+"${AUTH[@]}"} "${BASE}/suction?cmd=${suction}" > /dev/null || true
   elif [[ "$suction" == "off" ]]; then
-    curl -sS --max-time 3 "${BASE}/suction?cmd=off" > /dev/null || true
+    curl -sS --max-time 3 ${AUTH[@]+"${AUTH[@]}"} "${BASE}/suction?cmd=off" > /dev/null || true
   fi
 
   # wait for motion + dwell
