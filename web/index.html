@@ -3286,7 +3286,13 @@ async function fetchActual() {
     // Gate on motion-settled: the arm trails the command during a move (the poll
     // samples mid-trajectory), so only flag divergence that PERSISTS after it stops.
     const settled = !motionActive && (Date.now() - motionEndedAt) >= GHOST_SETTLE_MS;
-    const diverged = settled && computeActualDiffers(state, actualState);
+    // L3: only SENSED joints can diverge. /actual tags joints "observed" only on
+    // a real bus-servo readback; "commanded" on the off-mode / no-readback
+    // fallbacks (whose FK equals /state, so they don't diverge today). Gating on
+    // "observed" makes that robust: a "commanded"-tagged reply can NEVER draw a
+    // ghost even if its FK somehow differed. Wrist/suction stay commanded always.
+    const observed = actualState && actualState.sources && actualState.sources.joints === "observed";
+    const diverged = settled && observed && computeActualDiffers(state, actualState);
     // Category split (C3): a divergence WHILE relaxed (loaded===0) is benign sag;
     // a divergence WHILE loaded — or with an absent/garbled flag — is a real fault.
     // Explicit ===0 so a missing/bad `loaded` fails LOUD (treated as fault), never silent.

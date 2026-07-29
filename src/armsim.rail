@@ -1187,6 +1187,11 @@ route_poses_save q =
   let name = qp_get_str q "name"
   if length name == 0 then
     http_response 400 "Bad Request" "text/plain" "missing name"
+  else if name_is_safe name == 0 then
+    -- Pose names are stored in a SPACE-delimited, newline-separated file
+    -- (`<name> p1 p2 p3 p4 su`), so a name with a space or newline would corrupt
+    -- the record or inject a line. Same identifier charset as program names.
+    http_response 400 "Bad Request" "text/plain" "invalid pose name (allowed A-Za-z0-9_-)"
   else
     let (p1, p2, p3, p4, su) = load_state 0
     let existing = str_split "\n" (read_file poses_path)
@@ -1362,9 +1367,15 @@ route_actual_tcp _ =
       let ap1 = parse_int_signed (head parts)
       let ap2 = parse_int_signed (head (tail parts))
       let ap3 = parse_int_signed (head (tail (tail parts)))
+      -- L4: parse an OPTIONAL 4th token as the loaded flag, symmetric with
+      -- route_actual_fifo. read_arm_pose.sh emits 3 tokens today -> lf defaults
+      -- to 1 (loaded/authoritative), so behavior is unchanged; but if the tcp
+      -- readback is ever extended to sense load, a genuine sag renders as the
+      -- muted relaxed ghost instead of a fault. A <4-token reply NEVER reads
+      -- "relaxed" (the A2 fail-safe: unknown load defaults to loaded).
+      let lf = if length parts < 4 then 1 else parse_int_signed (head (tail (tail (tail parts))))
       -- A7 (C2): recompute reachability from the REAL pulses, joints="observed".
-      -- tcp bridge has no relay/relax model -> loaded is always 1 (no sag).
-      http_response 200 "OK" "application/json" (state_json ap1 ap2 ap3 cp4 csu (reach_from_pulses ap1 ap2 ap3) 1 "observed")
+      http_response 200 "OK" "application/json" (state_json ap1 ap2 ap3 cp4 csu (reach_from_pulses ap1 ap2 ap3) lf "observed")
 
 -- fifo/repl readback: relay publishes live servo pulses to real_pose_path.
 -- Run the SAME FK as /state on them; wrist + suction stay commanded (cp4/csu),
@@ -1440,10 +1451,16 @@ persist_observed_seq seq =
   0
 
 route_attest_observed q =
+  let s_seq = qp_search_str (str_split "&" q) "seq"
   let seq = qp_get q "seq"
   let last_seq = observed_last_seq 0
-  -- Idempotency: a retried or out-of-order trigger must NOT double-chain.
-  if seq < last_seq + 1 then
+  -- L2: a MISSING seq must 400, never silently dup. qp_get "" -> 0, and 0 <
+  -- last_seq+1 is always true, so a seqless trigger would otherwise never chain
+  -- (observed outcomes lost behind an OK response). Presence-check FIRST, then
+  -- the idempotency guard (a retried/out-of-order trigger must not double-chain).
+  if length s_seq == 0 then
+    http_response 400 "Bad Request" "application/json" "{\"ok\":false,\"reason\":\"missing seq\"}"
+  else if seq < last_seq + 1 then
     http_response 200 "OK" "application/json"
       (join "" ["{\"ok\":true,\"dup\":true,\"seq\":", show seq,
                 ",\"last_seq\":", show last_seq, "}"])
