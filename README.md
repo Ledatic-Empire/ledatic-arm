@@ -1,23 +1,27 @@
 # ledatic-arm
 
-A Rail-native robotic arm stack — simulator, kinematics, motion control,
-wire protocol, and per-action attestation. Same code drives the paper
-sim and the physical arm.
+A Rail-native robotic arm stack: simulator, kinematics, motion control,
+wire protocol, and per-action attestation. The same browser viewer drives
+the simulator and the physical arm.
 
 ## Status
 
-**Sim functional, pre-delivery prep complete.** The single arm in scope
-is the LewanSoul MaxArm (ESP32-based, 4-DOF + suction). Arrival
-scheduled for 2026-05-17. The sim mirrors the firmware's FK/IK
-byte-for-byte and speaks the same AA 55 wire protocol; flipping to
-real-arm control is a single `tools/enable_bridge.sh` invocation.
+**Simulator and physical arm both working.** The arm is a LewanSoul
+MaxArm (ESP32, 4-DOF + suction). Since 2026-06-07 the browser viewer
+drives the real arm: the sim speaks the AA 55 wire protocol, and
+`tools/enable_bridge.sh repl` starts a relay that translates those
+frames to the arm's stock MicroPython firmware over USB serial. Joint
+ranges are measured, not assumed (`arms/safe_limits.json`), idle servos
+relax on their own, and the viewer's STOP button is a real e-stop.
+Actuating routes are token-gated and refuse cross-site requests.
+Operating notes: `docs/REAL_ARM_OPERATION.md`.
 
 ## Quickstart (sim)
 
-Requires a Rail compiler (`github.com/zemo-g/rail`).
+Requires a Rail compiler (`github.com/Ledatic-Empire/rail`).
 
 ```bash
-git clone https://github.com/zemo-g/rail ~/projects/rail
+git clone https://github.com/Ledatic-Empire/rail ~/projects/rail
 # follow rail's README to produce a rail_native binary
 
 git clone https://github.com/Ledatic-Empire/ledatic-arm ~/projects/ledatic-arm
